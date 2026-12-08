@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1b1230">
+<title>PixelPak</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#1b1230;color:#ffe9b0;font:15px/1.4 monospace;min-height:100vh}
+header{text-align:center;padding:20px 16px}
+h1{font-size:34px;letter-spacing:4px;color:#ffcc33;text-shadow:3px 3px 0 #e0457b,6px 6px 0 #000}
+button,.btn{font:bold 14px monospace;background:#ffcc33;color:#1b1230;border:3px solid #000;box-shadow:4px 4px 0 #000;padding:10px 14px;cursor:pointer;display:inline-block}
+button:active,.btn:active{transform:translate(3px,3px);box-shadow:1px 1px 0 #000}
+.alt{background:#5ee0d0}.bad{background:#ff6b6b}
+#shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));padding:12px 8px}
+.slot{display:flex;justify-content:center;padding:14px 0 12px;border-bottom:12px solid #8a5a32;box-shadow:0 8px 0 #4e2f18;margin-bottom:22px;perspective:500px}
+.cart{width:100px;height:112px;background:var(--c);border:3px solid #000;box-shadow:3px 0 0 var(--c),7px 5px 0 #000;transform:rotateY(-18deg);padding:14px 7px 7px;position:relative;font:bold 11px monospace;color:#1b1230;cursor:pointer;transition:transform .15s}
+.cart:before{content:"";position:absolute;top:4px;left:20px;right:20px;height:5px;background:#0006}
+.cart span{display:flex;align-items:center;justify-content:center;text-align:center;height:100%;background:#fff3d6;border:3px solid #000;overflow:hidden;word-break:break-word;padding:3px}
+.cart:active{transform:rotateY(0) translateY(10px)}
+#empty{text-align:center;padding:30px}
+#panel{position:fixed;inset:0;background:#1b1230;overflow:auto;padding:20px;z-index:2}
+[hidden]{display:none!important}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}
+textarea{width:100%;height:80px;font:15px monospace;padding:8px;background:#fff3d6;border:3px solid #000}
+.note{border:3px dashed #5ee0d0;padding:8px;margin-top:10px;white-space:pre-wrap;word-break:break-word}
+#play{position:fixed;inset:0;background:#000;z-index:3;display:flex;flex-direction:column}
+#play button{align-self:flex-start;margin:8px}
+#wrap{flex:1;min-height:0}
+</style>
+</head>
+<body>
+<header>
+  <h1>PIXELPAK</h1>
+  <p>Your cartridge shelf</p><br>
+  <label class="btn">+ ADD GBA GAME<input id="file" type="file" hidden></label>
+</header>
+<p id="empty" hidden>The shelf is empty. Add a .gba file!</p>
+<main id="shelf"></main>
+
+<section id="panel" hidden>
+  <button class="alt" id="close">&lt; SHELF</button>
+  <h2 id="title" style="margin-top:16px"></h2>
+  <p id="time"></p>
+  <div class="row"><button id="start">INSERT &amp; PLAY</button><button class="bad" id="remove">REMOVE</button></div>
+  <h3>Play journal</h3>
+  <textarea id="text" placeholder="Where did you leave off?"></textarea>
+  <div class="row"><button class="alt" id="addNote">SAVE NOTE</button></div>
+  <div id="notes"></div>
+</section>
+
+<section id="play" hidden>
+  <button class="bad" id="eject">EJECT</button>
+  <div id="wrap"><div id="game"></div></div>
+</section>
+
+<script>
+const $=id=>document.getElementById(id);
+let db,current;
+const open=indexedDB.open('pixelpak',1);
+open.onupgradeneeded=()=>open.result.createObjectStore('games',{keyPath:'id'});
+open.onsuccess=()=>{db=open.result;draw()};
+open.onerror=()=>alert('Storage is blocked. Do not use Incognito mode.');
+
+function store(mode,fn){
+  return new Promise((ok,fail)=>{
+    const t=db.transaction('games',mode),r=fn(t.objectStore('games'));
+    t.oncomplete=()=>ok(r.result);
+    t.onerror=t.onabort=()=>fail(t.error);
+  });
+}
+const save=g=>store('readwrite',s=>s.put(g));
+const fmt=s=>Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m played';
+
+async function draw(){
+  const games=await store('readonly',s=>s.getAll());
+  $('empty').hidden=games.length>0;
+  $('shelf').replaceChildren(...games.map((g,i)=>{
+    const slot=document.createElement('div'),cart=document.createElement('button'),label=document.createElement('span');
+    slot.className='slot';cart.className='cart';
+    cart.style.setProperty('--c',['#e0457b','#5ee0d0','#ffcc33','#8f7bff','#7ed957'][i%5]);
+    label.textContent=g.name;cart.append(label);slot.append(cart);
+    cart.onclick=()=>show(g);
+    return slot;
+  }));
+}
+
+function show(g){
+  current=g;
+  $('panel').hidden=false;
+  $('title').textContent=g.name;
+  $('time').textContent=fmt(g.seconds);
+  $('text').value='';
+  $('notes').replaceChildren(...g.notes.map(n=>{
+    const d=document.createElement('div');d.className='note';d.textContent=n;return d;
+  }));
+}
+
+$('file').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';
+  if(!f)return;
+  if(!/\.(gba|zip)$/i.test(f.name))return alert('Please pick a .gba file (or a .zip of one).');
+  try{
+    await save({id:Date.now(),name:f.name.replace(/\.(gba|zip)$/i,''),fileName:f.name,rom:f,seconds:0,notes:[]});
+    draw();
+  }catch(err){alert('Could not save the game. Check your free space.')}
+};
+
+$('close').onclick=()=>{$('panel').hidden=true};
+$('addNote').onclick=async()=>{
+  const t=$('text').value.trim();
+  if(!t)return;
+  current.notes.unshift(new Date().toLocaleDateString()+'\n'+t);
+  await save(current);show(current);
+};
+$('remove').onclick=async()=>{
+  if(!confirm('Remove this game and its journal?'))return;
+  await store('readwrite',s=>s.delete(current.id));
+  $('panel').hidden=true;draw();
+};
+
+$('start').onclick=()=>{
+  const g=current;
+  $('play').hidden=false;
+  window.EJS_player='#game';
+  window.EJS_core='gba';
+  window.EJS_gameName=g.name;
+  window.EJS_gameUrl=new File([g.rom],g.fileName);
+  window.EJS_pathtodata='https://cdn.emulatorjs.org/stable/data/';
+  window.EJS_startOnLoaded=false;
+  window.EJS_color='#e0457b';
+  window.EJS_onGameStart=()=>setInterval(()=>{
+    if(!document.hidden){g.seconds+=5;save(g)}
+  },5000);
+  const s=document.createElement('script');
+  s.src=window.EJS_pathtodata+'loader.js';
+  s.onerror=()=>alert('Could not load the emulator. Check your internet.');
+  document.body.append(s);
+};
+$('eject').onclick=()=>{
+  if(!confirm('Eject? Save inside the game first.'))return;
+  try{window.EJS_emulator.gameManager.saveSaveFiles()}catch(e){}
+  setTimeout(()=>location.reload(),800);
+};
+</script>
+</body>
+</html>
